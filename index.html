@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tetris</title>
+<style>
+  html, body {
+    margin: 0;
+    height: 100%;
+    background: #000;
+    color: #eee;
+    font: 14px monospace;
+  }
+  body {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-direction: column;
+    gap: 12px;
+  }
+  h1 {
+    margin: 0;
+    font-size: 18px;
+    letter-spacing: 4px;
+    color: #888;
+  }
+  canvas {
+    background: #111;
+    border: 1px solid #888;
+    display: block;
+    /* Sharp pixel edges */
+    image-rendering: pixelated;
+  }
+  .hint {
+    color: #666;
+    font-size: 12px;
+    letter-spacing: 1px;
+  }
+</style>
+</head>
+<body>
+
+<h1>T E T R I S</h1>
+<canvas id="board" width="300" height="600"></canvas>
+<div class="hint">← → move &nbsp;·&nbsp; ↑ rotate &nbsp;·&nbsp; ↓ soft drop &nbsp;·&nbsp; R restart</div>
+
+<script src="tetris-core.js"></script>
+<script>
+(() => {
+  'use strict';
+
+  const CELL = 30;
+  const GRAVITY_MS = 500;
+
+  const canvas = document.getElementById('board');
+  const ctx = canvas.getContext('2d');
+
+  // ---------- State ----------
+  const board = Array.from({length: BOARD_ROWS}, () => Array(BOARD_COLS).fill(null));
+  let piece = spawn(board);
+  let gameOver = false;
+  let lastDrop = performance.now();
+
+  // ---------- Rendering ----------
+  function drawCell(col, row, color) {
+    const x = col * CELL;
+    const y = row * CELL;
+    // main body
+    ctx.fillStyle = color;
+    ctx.fillRect(x, y, CELL, CELL);
+    // 2px top+left highlight for a subtle 3D bevel
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
+    ctx.fillRect(x, y, CELL, 2);
+    ctx.fillRect(x, y, 2, CELL);
+    // 2px bottom+right shadow
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.3)';
+    ctx.fillRect(x, y + CELL - 2, CELL, 2);
+    ctx.fillRect(x + CELL - 2, y, 2, CELL);
+    // thin dark border
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.5)';
+    ctx.strokeRect(x + 0.5, y + 0.5, CELL - 1, CELL - 1);
+  }
+
+  function drawGrid() {
+    ctx.strokeStyle = '#222';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let c = 1; c < BOARD_COLS; c++) {
+      ctx.moveTo(c * CELL + 0.5, 0);
+      ctx.lineTo(c * CELL + 0.5, BOARD_ROWS * CELL);
+    }
+    for (let r = 1; r < BOARD_ROWS; r++) {
+      ctx.moveTo(0, r * CELL + 0.5);
+      ctx.lineTo(BOARD_COLS * CELL, r * CELL + 0.5);
+    }
+    ctx.stroke();
+  }
+
+  function draw() {
+    // clear playfield
+    ctx.fillStyle = '#111';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    drawGrid();
+
+    // locked cells
+    for (let r = 0; r < BOARD_ROWS; r++) {
+      for (let c = 0; c < BOARD_COLS; c++) {
+        if (board[r][c] !== null) drawCell(c, r, board[r][c]);
+      }
+    }
+    // active piece
+    if (piece) {
+      for (let r = 0; r < piece.matrix.length; r++) {
+        for (let c = 0; c < piece.matrix[r].length; c++) {
+          if (piece.matrix[r][c]) drawCell(piece.x + c, piece.y + r, piece.color);
+        }
+      }
+    }
+    // game over overlay
+    if (gameOver) {
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.75)';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = '#fff';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = 'bold 32px monospace';
+      ctx.fillText('GAME OVER', canvas.width / 2, canvas.height / 2 - 16);
+      ctx.font = '16px monospace';
+      ctx.fillStyle = '#aaa';
+      ctx.fillText('Press R to restart', canvas.width / 2, canvas.height / 2 + 20);
+    }
+  }
+
+  // ---------- Locking + gravity ----------
+  function lock() {
+    for (let r = 0; r < piece.matrix.length; r++) {
+      for (let c = 0; c < piece.matrix[r].length; c++) {
+        if (piece.matrix[r][c]) {
+          const br = piece.y + r;
+          const bc = piece.x + c;
+          if (br >= 0 && br < BOARD_ROWS && bc >= 0 && bc < BOARD_COLS) {
+            board[br][bc] = piece.color;
+          }
+        }
+      }
+    }
+    clearLines(board);
+    piece = spawn(board);
+    if (piece === null) gameOver = true;
+  }
+
+  function tryMoveDown() {
+    if (!piece) return;
+    piece.y++;
+    if (collides(piece.matrix, piece.x, piece.y, board)) {
+      piece.y--;
+      lock();
+    }
+  }
+
+  // ---------- Input ----------
+  function tryMove(dx) {
+    if (!piece || gameOver) return;
+    piece.x += dx;
+    if (collides(piece.matrix, piece.x, piece.y, board)) piece.x -= dx;
+  }
+
+  function trySoftDrop() {
+    if (!piece || gameOver) return;
+    piece.y++;
+    if (collides(piece.matrix, piece.x, piece.y, board)) piece.y--;
+    // No auto-lock on soft drop — natural gravity does that.
+  }
+
+  function tryRotate() {
+    if (!piece || gameOver) return;
+    const rotated = rotateMatrix(piece.matrix);
+    if (!collides(rotated, piece.x, piece.y, board)) piece.matrix = rotated;
+  }
+
+  function restart() {
+    for (let r = 0; r < BOARD_ROWS; r++) {
+      for (let c = 0; c < BOARD_COLS; c++) board[r][c] = null;
+    }
+    piece = spawn(board);
+    gameOver = false;
+    lastDrop = performance.now();
+  }
+
+  document.addEventListener('keydown', (e) => {
+    if (gameOver) {
+      if (e.key === 'r' || e.key === 'R') { restart(); e.preventDefault(); }
+      return;
+    }
+    switch (e.key) {
+      case 'ArrowLeft':  tryMove(-1);   e.preventDefault(); break;
+      case 'ArrowRight': tryMove(+1);   e.preventDefault(); break;
+      case 'ArrowDown':  trySoftDrop(); e.preventDefault(); break;
+      case 'ArrowUp':    tryRotate();   e.preventDefault(); break;
+    }
+  });
+
+  // ---------- Loop ----------
+  function tick(now) {
+    if (!gameOver && now - lastDrop >= GRAVITY_MS) {
+      tryMoveDown();
+      lastDrop = now;
+    }
+    draw();
+    requestAnimationFrame(tick);
+  }
+  requestAnimationFrame(tick);
+
+  // Expose for optional debugging in devtools console
+  window.__game = {
+    board,
+    get piece() { return piece; },
+    get gameOver() { return gameOver; },
+    restart,
+  };
+})();
+</script>
+</body>
+</html>

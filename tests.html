@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><title>Tetris Core Tests</title>
+<style>
+  body { font: 14px monospace; background: #111; color: #eee; padding: 20px; }
+  .pass { color: #0f0; }
+  .fail { color: #f66; }
+  h2 { margin-top: 20px; }
+</style>
+</head>
+<body>
+<h1>Tetris Core Tests</h1>
+<div id="out"></div>
+
+<script src="tetris-core.js"></script>
+<script>
+const out = document.getElementById('out');
+let passed = 0, failed = 0;
+
+function assert(cond, msg) {
+  if (!cond) throw new Error(msg || 'assertion failed');
+}
+function test(name, fn) {
+  try {
+    fn();
+    passed++;
+    out.insertAdjacentHTML('beforeend', `<div class="pass">✓ ${name}</div>`);
+  } catch (e) {
+    failed++;
+    out.insertAdjacentHTML('beforeend', `<div class="fail">✗ ${name}: ${e.message}</div>`);
+  }
+}
+function emptyBoard() {
+  return Array.from({length: 20}, () => Array(10).fill(null));
+}
+
+// ---------- Task 1: SHAPES ----------
+test('SHAPES has all 7 tetrominoes', () => {
+  ['I','O','T','S','Z','J','L'].forEach(k => assert(SHAPES[k], `missing ${k}`));
+});
+test('SHAPES colors match spec', () => {
+  assert(SHAPES.I.color === '#00f0f0', 'I color');
+  assert(SHAPES.O.color === '#f0f000', 'O color');
+  assert(SHAPES.T.color === '#a000f0', 'T color');
+  assert(SHAPES.S.color === '#00f000', 'S color');
+  assert(SHAPES.Z.color === '#f00000', 'Z color');
+  assert(SHAPES.J.color === '#0000f0', 'J color');
+  assert(SHAPES.L.color === '#f0a000', 'L color');
+});
+test('Each shape matrix is 4x4', () => {
+  Object.values(SHAPES).forEach(s => {
+    assert(s.matrix.length === 4, 'rows');
+    s.matrix.forEach(row => assert(row.length === 4, 'cols'));
+  });
+});
+test('O piece is a 2x2 square inside 4x4', () => {
+  const filled = SHAPES.O.matrix.flat().filter(x => x === 1).length;
+  assert(filled === 4, `O should have 4 filled, has ${filled}`);
+});
+test('I piece has 4 cells in a line', () => {
+  const filled = SHAPES.I.matrix.flat().filter(x => x === 1).length;
+  assert(filled === 4, `I should have 4 filled, has ${filled}`);
+});
+
+// ---------- Task 2: collides ----------
+test('collides: piece fully inside empty board does NOT collide', () => {
+  assert(collides(SHAPES.T.matrix, 3, 5, emptyBoard()) === false);
+});
+test('collides: piece off the left edge collides', () => {
+  // T-piece bottom row occupies cols 0..2 of matrix. At x=-2, that's board cols -2..0 → col -2 is out.
+  assert(collides(SHAPES.T.matrix, -2, 5, emptyBoard()) === true);
+});
+test('collides: piece off the right edge collides', () => {
+  // T bottom row spans 3 cells starting at x. Board width 10 → x=8 covers 8..10, col 10 is out.
+  assert(collides(SHAPES.T.matrix, 8, 5, emptyBoard()) === true);
+});
+test('collides: piece off the bottom collides', () => {
+  assert(collides(SHAPES.T.matrix, 3, 19, emptyBoard()) === true);
+});
+test('collides: piece overlapping filled cell collides', () => {
+  const b = emptyBoard();
+  b[10][4] = '#f00000';
+  // T at x=3, y=9: matrix (1,1) → board (10, 4) — overlaps
+  assert(collides(SHAPES.T.matrix, 3, 9, b) === true);
+});
+test('collides: piece partially above top row is allowed', () => {
+  assert(collides(SHAPES.T.matrix, 3, 0, emptyBoard()) === false);
+});
+
+// ---------- Task 3: rotateMatrix ----------
+test('rotateMatrix: 90° CW rotates simple 3x3', () => {
+  const input = [[1,0,0],[1,0,0],[1,1,0]];
+  const expected = [[1,1,1],[1,0,0],[0,0,0]];
+  const got = rotateMatrix(input);
+  assert(JSON.stringify(got) === JSON.stringify(expected),
+    `expected ${JSON.stringify(expected)}, got ${JSON.stringify(got)}`);
+});
+test('rotateMatrix: does not mutate input', () => {
+  const input = [[1,0],[0,0]];
+  const snapshot = JSON.stringify(input);
+  rotateMatrix(input);
+  assert(JSON.stringify(input) === snapshot, 'input was mutated');
+});
+test('rotateMatrix: O piece rotated equals itself (square)', () => {
+  const rotated = rotateMatrix(SHAPES.O.matrix);
+  assert(JSON.stringify(rotated) === JSON.stringify(SHAPES.O.matrix),
+    'O should be rotation-invariant');
+});
+test('rotateMatrix: four rotations returns to original', () => {
+  let m = SHAPES.T.matrix;
+  for (let i = 0; i < 4; i++) m = rotateMatrix(m);
+  assert(JSON.stringify(m) === JSON.stringify(SHAPES.T.matrix),
+    '4x rotation should identity');
+});
+
+// ---------- Task 4: clearLines ----------
+test('clearLines: no full row → no change, returns 0', () => {
+  const b = emptyBoard();
+  b[19][0] = '#f00000';
+  const cleared = clearLines(b);
+  assert(cleared === 0, `expected 0, got ${cleared}`);
+  assert(b[19][0] === '#f00000', 'block should remain');
+  assert(b.length === 20 && b[0].length === 10, 'board shape preserved');
+});
+test('clearLines: one full row removed, empty row prepended, returns 1', () => {
+  const b = emptyBoard();
+  for (let c = 0; c < 10; c++) b[19][c] = '#f00000';
+  b[18][0] = '#00f000';
+  const cleared = clearLines(b);
+  assert(cleared === 1, `expected 1, got ${cleared}`);
+  assert(b[0].every(x => x === null), 'top row should be empty');
+  assert(b[19][0] === '#00f000', 'partial row should have fallen to bottom');
+  assert(b.length === 20, 'still 20 rows');
+});
+test('clearLines: two full rows removed, returns 2', () => {
+  const b = emptyBoard();
+  for (let c = 0; c < 10; c++) { b[18][c] = '#f00000'; b[19][c] = '#0000f0'; }
+  const cleared = clearLines(b);
+  assert(cleared === 2, `expected 2, got ${cleared}`);
+  assert(b[19].every(x => x === null), 'bottom row now empty');
+});
+test('clearLines: four full rows (tetris) returns 4', () => {
+  const b = emptyBoard();
+  for (let r = 16; r < 20; r++) for (let c = 0; c < 10; c++) b[r][c] = '#00f0f0';
+  const cleared = clearLines(b);
+  assert(cleared === 4, `expected 4, got ${cleared}`);
+});
+
+// ---------- Task 5: spawn ----------
+test('spawn: returns a piece with valid shape letter', () => {
+  const p = spawn(emptyBoard(), () => 0);
+  assert(['I','O','T','S','Z','J','L'].includes(p.shape), `bad shape ${p.shape}`);
+  assert(p.x === 3, `expected x=3, got ${p.x}`);
+  assert(p.y === 0, `expected y=0, got ${p.y}`);
+});
+test('spawn: rng=0 picks first shape I', () => {
+  const p = spawn(emptyBoard(), () => 0);
+  assert(p.shape === 'I', `expected I, got ${p.shape}`);
+  assert(p.color === '#00f0f0', 'I color');
+});
+test('spawn: matrix is a copy (mutating result does not affect SHAPES)', () => {
+  const p = spawn(emptyBoard(), () => 0);
+  p.matrix[0][0] = 999;
+  assert(SHAPES.I.matrix[0][0] === 0, 'SHAPES.I was mutated');
+});
+test('spawn: returns null when spawn area is blocked (game over)', () => {
+  const b = emptyBoard();
+  for (let r = 0; r < 4; r++) for (let c = 0; c < 10; c++) b[r][c] = '#111111';
+  const p = spawn(b, () => 0);
+  assert(p === null, 'should return null on collision');
+});
+
+// ---------- summary ----------
+out.insertAdjacentHTML('beforeend',
+  `<h2 class="${failed === 0 ? 'pass' : 'fail'}">${failed === 0 ? 'ALL PASS' : failed + ' FAILED'} (${passed}/${passed+failed})</h2>`);
+</script>
+</body>
+</html>
